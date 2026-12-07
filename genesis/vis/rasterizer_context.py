@@ -1010,9 +1010,12 @@ class RasterizerContext(BuildableMixin):
         return seg_idxc_rgb
 
     def seg_idxc_rgb_arr_to_idxc_arr(self, seg_idxc_rgb_arr):
-        # Combine the RGB components into a single integer
-        seg_idxc_rgb_arr = seg_idxc_rgb_arr.astype(np.int64, copy=False)
-        return seg_idxc_rgb_arr[..., 0] * (256 * 256) + seg_idxc_rgb_arr[..., 1] * 256 + seg_idxc_rgb_arr[..., 2]
+        # Widen into the output, not a temporary three-channel int64 image.
+        seg_idxc_arr = np.left_shift(seg_idxc_rgb_arr[..., 0], 8, dtype=np.int64)
+        np.bitwise_or(seg_idxc_arr, seg_idxc_rgb_arr[..., 1], out=seg_idxc_arr)
+        np.left_shift(seg_idxc_arr, 8, out=seg_idxc_arr)
+        np.bitwise_or(seg_idxc_arr, seg_idxc_rgb_arr[..., 2], out=seg_idxc_arr)
+        return seg_idxc_arr
 
     def colorize_seg_idxc_arr(self, seg_idxc_arr):
         return self.seg_color_map.colorize_seg_idxc_arr(seg_idxc_arr)
