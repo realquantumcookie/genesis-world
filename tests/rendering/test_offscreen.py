@@ -23,19 +23,21 @@ from .conftest import RENDERER_TYPE, build_planes_scene
 
 @pytest.mark.required
 @pytest.mark.parametrize(
-    "renderer_type",
+    ("renderer_type", "n_envs"),
     [
-        RENDERER_TYPE.RASTERIZER,
-        RENDERER_TYPE.RAYTRACER,
-        RENDERER_TYPE.BATCHRENDER_RASTERIZER,
-        RENDERER_TYPE.BATCHRENDER_RAYTRACER,
+        (RENDERER_TYPE.RASTERIZER, 0),
+        (RENDERER_TYPE.RASTERIZER, 2),
+        (RENDERER_TYPE.RAYTRACER, 0),
+        (RENDERER_TYPE.BATCHRENDER_RASTERIZER, 0),
+        (RENDERER_TYPE.BATCHRENDER_RAYTRACER, 0),
     ],
 )
-def test_render_api(show_viewer, renderer_type, renderer):
+def test_render_api(show_viewer, renderer_type, renderer, n_envs):
     IS_BATCHRENDER = renderer_type in (RENDERER_TYPE.BATCHRENDER_RASTERIZER, RENDERER_TYPE.BATCHRENDER_RAYTRACER)
 
     scene = gs.Scene(
         renderer=renderer,
+        vis_options=gs.options.VisOptions(split_envs=bool(n_envs), segmentation_level="entity"),
         show_viewer=show_viewer,
         show_FPS=False,
     )
@@ -56,7 +58,7 @@ def test_render_api(show_viewer, renderer_type, renderer):
             cutoff=45.0,
             intensity=0.5,
         )
-    scene.add_entity(
+    sphere = scene.add_entity(
         morph=gs.morphs.Sphere(
             pos=(0.0, 0.0, 0.0),
             radius=1.0,
@@ -74,7 +76,7 @@ def test_render_api(show_viewer, renderer_type, renderer):
         lookat=(0.0, 0.0, 0.0),
         GUI=show_viewer,
     )
-    scene.build()
+    scene.build(n_envs=n_envs)
 
     rgb_arrs, depth_arrs, seg_arrs, normal_arrs = [], [], [], []
     for rgb, depth, seg, normal in itertools.product((True, False), repeat=4):
@@ -86,7 +88,14 @@ def test_render_api(show_viewer, renderer_type, renderer):
                 depth_arr[~torch.isfinite(depth_arr)] = 0
             depth_arrs.append(tensor_to_array(depth_arr).astype(np.float32))
         if seg:
-            seg_arrs.append(tensor_to_array(seg_arr).astype(np.float32))
+            seg_arr = tensor_to_array(seg_arr)
+            if renderer_type == RENDERER_TYPE.RASTERIZER:
+                assert seg_arr.dtype == np.int64
+                width, height = camera.res
+                assert seg_arr.shape == (*((n_envs,) if n_envs else ()), height, width)
+                for row in seg_arr if n_envs else (seg_arr,):
+                    assert_equal(np.unique(row), (0, sphere.idx + 1, box.idx + 1))
+            seg_arrs.append(seg_arr.astype(np.float32))
         if normal:
             normal_arrs.append(tensor_to_array(normal_arr).astype(np.float32))
 
@@ -101,7 +110,7 @@ def test_render_api(show_viewer, renderer_type, renderer):
         rgb_arr_cached, *_ = camera.render(rgb=True, depth=True)
         assert_equal(rgb_arr_cached, rgb_arr)
 
-    if renderer_type == RENDERER_TYPE.RASTERIZER:
+    if renderer_type == RENDERER_TYPE.RASTERIZER and n_envs == 0:
         # An entity whose pose blew up stays drawn where it last was, and follows its pose again once it is valid. A
         # setter reaches the next render without a step.
         box.set_pos((float("nan"), 0.0, 0.0))
